@@ -2,6 +2,8 @@
 
 A lightweight, high-performance Tauri desktop controller (Rust + Next.js) for managing 24 independent keyboard RGB zones on Lenovo LOQ laptops, supporting both **Linux** and **Windows**.
 
+> **Note:** This Linux port was vibecoded with **Antigravity** on **Gemini 4 Hydrogen** — built by a 12th-grade student.
+
 ## Features
 
 - **24 independent RGB zones** with direct USB HID control (`VID 0x048d`, `PID 0xc693`)
