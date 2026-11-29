@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/tauri'
+import { invoke } from '@tauri-apps/api/core'
 import { motion } from 'framer-motion';
 import { listen } from '@tauri-apps/api/event';
 

@@ -301,6 +301,293 @@ mod dxgi {
 pub use dxgi::DxgiScreenSampler;
 
 //
+// ================= PIPEWIRE / PORTAL SAMPLER (LINUX) =================
+//
+
+#[cfg(target_os = "linux")]
+mod linux_capture {
+    use super::*;
+    use ashpd::desktop::screencast::{CursorMode, Screencast, SourceType};
+    use ashpd::desktop::PersistMode;
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
+
+    const CAPTURE_W: usize = 48;
+    const CAPTURE_H: usize = 24;
+    const FRAME_BYTES: usize = CAPTURE_W * CAPTURE_H * 3;
+
+    fn token_path() -> Option<PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("loq-rgb-controller").join("screencast_token"))
+    }
+
+    fn load_restore_token() -> Option<String> {
+        let path = token_path()?;
+        let s = std::fs::read_to_string(path).ok()?;
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+
+    fn save_restore_token(token: &str) {
+        if let Some(path) = token_path() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(path, token);
+        }
+    }
+
+    async fn open_screencast_stream(
+        restore_token: Option<String>,
+    ) -> Result<(std::os::fd::OwnedFd, u32, Option<String>), String> {
+        let proxy = Screencast::new().await.map_err(|e| format!("Portal Screencast::new failed: {e}"))?;
+        let session = proxy
+            .create_session()
+            .await
+            .map_err(|e| format!("Portal create_session failed: {e}"))?;
+
+        proxy
+            .select_sources(
+                &session,
+                CursorMode::Hidden,
+                SourceType::Monitor.into(),
+                false,
+                restore_token.as_deref(),
+                PersistMode::ExplicitlyRevoked,
+            )
+            .await
+            .map_err(|e| format!("Portal select_sources failed: {e}"))?;
+
+        let response = proxy
+            .start(&session, None)
+            .await
+            .map_err(|e| format!("Portal start failed: {e}"))?
+            .response()
+            .map_err(|e| format!("Portal response failed (cancelled?): {e}"))?;
+
+        let stream = response
+            .streams()
+            .first()
+            .ok_or_else(|| "No PipeWire stream returned by ScreenCast portal".to_string())?;
+        let node_id = stream.pipe_wire_node_id();
+        let new_token = response.restore_token().map(|s| s.to_string());
+        let pw_fd = proxy
+            .open_pipe_wire_remote(&session)
+            .await
+            .map_err(|e| format!("Portal open_pipe_wire_remote failed: {e}"))?;
+
+        Ok((pw_fd, node_id, new_token))
+    }
+
+    pub struct LinuxScreenSampler {
+        child: Child,
+        latest_frame: Arc<Mutex<Vec<u8>>>,
+        has_frame: Arc<AtomicBool>,
+        running: Arc<AtomicBool>,
+        sample_top_fraction: f32,
+        sample_left_fraction: f32,
+        sample_width_fraction: f32,
+    }
+
+    impl LinuxScreenSampler {
+        pub fn new() -> Result<Self, String> {
+            let rt = tokio::runtime::Runtime::new()
+                .map_err(|e| format!("Failed to create tokio runtime: {e}"))?;
+
+            let saved_token = load_restore_token();
+            let (pw_fd, node_id, new_token) = match rt.block_on(open_screencast_stream(saved_token.clone())) {
+                Ok(res) => res,
+                Err(_) if saved_token.is_some() => {
+                    // Retry once without a potentially stale restore token
+                    rt.block_on(open_screencast_stream(None))?
+                }
+                Err(e) => return Err(e),
+            };
+
+            if let Some(tok) = new_token {
+                save_restore_token(&tok);
+            }
+
+            let raw_fd = pw_fd.as_raw_fd();
+            let mut cmd = Command::new("gst-launch-1.0");
+            cmd.args([
+                "-q",
+                "pipewiresrc",
+                "fd=3",
+                &format!("path={node_id}"),
+                "do-timestamp=true",
+                "keepalive-time=1000",
+                "!",
+                "videoscale",
+                "!",
+                "videoconvert",
+                "!",
+                &format!("video/x-raw,format=RGB,width={CAPTURE_W},height={CAPTURE_H}"),
+                "!",
+                "fdsink",
+                "fd=1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::dup2(raw_fd, 3) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let flags = libc::fcntl(3, libc::F_GETFD);
+                    if flags >= 0 {
+                        libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+                    }
+                    Ok(())
+                });
+            }
+
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Failed to spawn gst-launch-1.0: {e}"))?;
+            drop(pw_fd);
+
+            let mut stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| "Failed to capture gst-launch-1.0 stdout".to_string())?;
+
+            let latest_frame = Arc::new(Mutex::new(vec![0u8; FRAME_BYTES]));
+            let has_frame = Arc::new(AtomicBool::new(false));
+            let running = Arc::new(AtomicBool::new(true));
+
+            let frame_clone = Arc::clone(&latest_frame);
+            let has_clone = Arc::clone(&has_frame);
+            let run_clone = Arc::clone(&running);
+
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; FRAME_BYTES];
+                while run_clone.load(Ordering::Relaxed) {
+                    if stdout.read_exact(&mut buf).is_err() {
+                        break;
+                    }
+                    if let Ok(mut guard) = frame_clone.lock() {
+                        guard.copy_from_slice(&buf);
+                        has_clone.store(true, Ordering::Release);
+                    }
+                }
+            });
+
+            Ok(Self {
+                child,
+                latest_frame,
+                has_frame,
+                running,
+                sample_top_fraction: 0.85,
+                sample_left_fraction: 0.0,
+                sample_width_fraction: 1.0,
+            })
+        }
+
+        pub fn set_sample_top_fraction(&mut self, f: f32) {
+            self.sample_top_fraction = f.clamp(0.0, 1.0);
+        }
+
+        pub fn set_sample_horizontal_region(&mut self, left: f32, width: f32) {
+            let l = left.clamp(0.0, 1.0);
+            let w = width.clamp(0.01, 1.0 - l);
+            self.sample_left_fraction = l;
+            self.sample_width_fraction = w;
+        }
+    }
+
+    impl Drop for LinuxScreenSampler {
+        fn drop(&mut self) {
+            self.running.store(false, Ordering::Relaxed);
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    impl ScreenSampler for LinuxScreenSampler {
+        fn sample(&mut self, out: &mut [[RgbF; AMBIENT_HEIGHT]; AMBIENT_WIDTH]) -> bool {
+            if !self.has_frame.swap(false, Ordering::AcqRel) {
+                return false;
+            }
+            let frame = match self.latest_frame.lock() {
+                Ok(g) => g.clone(),
+                Err(_) => return false,
+            };
+
+            let y_start = ((CAPTURE_H as f32) * self.sample_top_fraction).floor() as usize;
+            let y_start = y_start.min(CAPTURE_H.saturating_sub(1));
+            let y_span = (CAPTURE_H - y_start).max(1);
+
+            let x_start_f = (CAPTURE_W as f32) * self.sample_left_fraction;
+            let x_span_f = (CAPTURE_W as f32) * self.sample_width_fraction;
+
+            for gx in 0..AMBIENT_WIDTH {
+                let px0 = (x_start_f + (gx as f32 / AMBIENT_WIDTH as f32) * x_span_f).floor() as usize;
+                let px1 = (x_start_f + ((gx + 1) as f32 / AMBIENT_WIDTH as f32) * x_span_f).ceil() as usize;
+                let px0 = px0.min(CAPTURE_W - 1);
+                let px1 = px1.max(px0 + 1).min(CAPTURE_W);
+
+                for gy in 0..AMBIENT_HEIGHT {
+                    let py0 = y_start + (gy * y_span) / AMBIENT_HEIGHT;
+                    let py1 = y_start + ((gy + 1) * y_span) / AMBIENT_HEIGHT;
+                    let py0 = py0.min(CAPTURE_H - 1);
+                    let py1 = py1.max(py0 + 1).min(CAPTURE_H);
+
+                    let mut r_sum = 0.0f32;
+                    let mut g_sum = 0.0f32;
+                    let mut b_sum = 0.0f32;
+                    let mut count = 0u32;
+
+                    for py in py0..py1 {
+                        for px in px0..px1 {
+                            let idx = (py * CAPTURE_W + px) * 3;
+                            r_sum += frame[idx] as f32 / 255.0;
+                            g_sum += frame[idx + 1] as f32 / 255.0;
+                            b_sum += frame[idx + 2] as f32 / 255.0;
+                            count += 1;
+                        }
+                    }
+
+                    if count > 0 {
+                        let inv = 1.0 / count as f32;
+                        out[gx][gy] = RgbF {
+                            r: r_sum * inv,
+                            g: g_sum * inv,
+                            b: b_sum * inv,
+                        };
+                    }
+                }
+            }
+
+            true
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux_capture::LinuxScreenSampler;
+
+#[cfg(target_os = "windows")]
+pub use dxgi::DxgiScreenSampler as PlatformScreenSampler;
+#[cfg(target_os = "linux")]
+pub use linux_capture::LinuxScreenSampler as PlatformScreenSampler;
+
+//
 // ================= AMBIENT EFFECT =================
 //
 

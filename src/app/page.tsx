@@ -1,7 +1,7 @@
 "use client"; // Required for App Router client components
 
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/tauri'; // Use the official import
+import { invoke } from '@tauri-apps/api/core'; // Use the official import
 import KeyboardDisplay from '@/app/components/Keyboard';
 import PresetControls from '@/app/components/setter';
 export default function Home() {

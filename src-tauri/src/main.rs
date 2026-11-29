@@ -42,9 +42,6 @@ use crate::presets::{
     thermalStatus::ThermalStatusEffect,
     ambient::AmbientEffect,
     horizon::EventHorizon,
-    audio_sparkle::AudioSparkleEffect,
-    audio_sparkle_rainbow::AudioSparkleRainbowEffect,
-    audio_sparkle_media::AudioSparkleMediaEffect,
     rainbow_ripple::RainbowRippleEffect,
     ParameterValue,
     PresetConfig,
@@ -54,7 +51,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use tauri::{CustomMenuItem, Manager, State, SystemTray, SystemTrayEvent, SystemTrayMenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State};
 
 const NUM_ZONES: usize = 24;
 
@@ -240,9 +239,9 @@ fn set_preset(
             Box::new(RainbowWaveEffect::new(speed))
         }
         "ambient" => {
-            #[cfg(not(target_os = "windows"))]
-            return Err("Ambient effect is only supported on Windows".to_string());
-            #[cfg(target_os = "windows")]
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            return Err("Ambient effect is only supported on Windows and Linux".to_string());
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             {
                 let smoothing: f32 = preset_config
                     .parameters
@@ -254,7 +253,7 @@ fn set_preset(
                     .unwrap_or(1.0);
 
                 // create sampler and apply parameters (preset overrides global settings)
-                let mut sampler = crate::presets::ambient::DxgiScreenSampler::new()
+                let mut sampler = crate::presets::ambient::PlatformScreenSampler::new()
                     .map_err(|e| e.to_string())?;
 
                 // apply preset parameters if provided
@@ -454,94 +453,6 @@ fn set_preset(
                 .unwrap_or(0.1);
             Box::new(SparkleEffect::new(density))
         }
-        "audio_sparkle" => {
-            let sensitivity: f32 = preset_config
-                .parameters
-                .get("sensitivity")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(1.0);
-            
-            let base_density: f32 = preset_config
-                .parameters
-                .get("base_density")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(0.05);
-
-            let sampler = crate::audio_sampler::AudioSampler::new()
-                .map_err(|e| e.to_string())?;
-
-            Box::new(AudioSparkleEffect::new(sampler, sensitivity, base_density))
-        }
-        "audio_sparkle_rainbow" => {
-            let sensitivity: f32 = preset_config
-                .parameters
-                .get("sensitivity")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(1.0);
-            
-            let base_density: f32 = preset_config
-                .parameters
-                .get("base_density")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(0.0);
-
-            let rainbow_speed: f32 = preset_config
-                .parameters
-                .get("rainbow_speed")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(1.0);
-
-            let sampler = crate::audio_sampler::AudioSampler::new()
-                .map_err(|e| e.to_string())?;
-
-            Box::new(AudioSparkleRainbowEffect::new(sampler, sensitivity, base_density, rainbow_speed))
-        }
-        "audio_sparkle_media" => {
-            let sensitivity: f32 = preset_config
-                .parameters
-                .get("sensitivity")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(1.0);
-            
-            let base_density: f32 = preset_config
-                .parameters
-                .get("base_density")
-                .and_then(|v| match v {
-                    ParameterValue::Float(f) => Some(*f),
-                    _ => None,
-                })
-                .unwrap_or(0.0);
-
-            let sampler_audio = crate::audio_sampler::AudioSampler::new()
-                .map_err(|e| e.to_string())?;
-            
-            let mut sampler_media = crate::presets::ambient::DxgiScreenSampler::new()
-                .map_err(|e| e.to_string())?;
-            
-            // For sparkles, sample a broader middle region of the screen for better "media" context
-            sampler_media.set_sample_top_fraction(0.15); // Start from top 15%
-            sampler_media.set_sample_horizontal_region(0.0, 1.0); // Full width
-
-            Box::new(AudioSparkleMediaEffect::new(sampler_audio, sampler_media, sensitivity, base_density))
-        }
         "rainbow_ripple" => {
             let speed: f32 = preset_config
                 .parameters
@@ -737,7 +648,7 @@ fn run_universal_effect_loop(app_handle: tauri::AppHandle) {
             // Emit the frame data to the frontend
             {
                 let frame = state.ui_frame.lock().unwrap().clone();
-                let _ = app_handle.emit_all("new-colors", frame);
+                let _ = app_handle.emit("new-colors", frame);
             }
 
             // Yield to OS at target FPS (60 FPS = 16.67ms per frame)
@@ -758,13 +669,6 @@ fn main() {
         current_effect: Mutex::new(None),
         current_preset_params: Mutex::new(HashMap::new()),
     };
-
-    let show_item = CustomMenuItem::new("show", "Show");
-    let quit_item = CustomMenuItem::new("quit", "Exit");
-    let tray_menu = SystemTrayMenu::new()
-        .add_item(show_item)
-        .add_native_item(tauri::SystemTrayMenuItem::Separator)
-        .add_item(quit_item);
 
     // Start global keyboard listener for reactive effects
     crate::input_handler::start_key_listener();
@@ -789,37 +693,53 @@ fn main() {
             set_preset,
             adjust_preset_parameter
         ])
-        .system_tray(SystemTray::new().with_menu(tray_menu))
-        .on_system_tray_event(|app, event| match event {
-            SystemTrayEvent::MenuItemClick { id, .. } => match id.as_str() {
-                "show" => {
-                    if let Some(w) = app.get_window("main") {
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                    }
-                }
-                "quit" => {
-                    std::process::exit(0);
-                }
-                _ => {}
-            },
-            SystemTrayEvent::DoubleClick { .. } | SystemTrayEvent::LeftClick { .. } => {
-                if let Some(w) = app.get_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            }
-            _ => {}
-        })
-        .on_window_event(|event| match event.event() {
+        .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 // Hide the window instead of allowing the app to exit. Tray + background tasks keep running.
-                let _ = event.window().hide();
+                let _ = window.hide();
                 api.prevent_close();
             }
             _ => {}
         })
         .setup(|app| {
+            let show_item = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        std::process::exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _tray = tray_builder.build(app)?;
+
             let settings = settings::load_settings().unwrap_or_default();
 
             if settings.auto_fix_on_startup {
@@ -834,6 +754,7 @@ fn main() {
                         println!("Startup task installed successfully");
                     }
                 }
+                #[cfg(target_os = "windows")]
                 if settings.fix_on_app_launch {
                     if let Err(e) = lighting::set_windows_lighting_on_top() {
                         eprintln!("Failed to set Windows Dynamic Lighting on top: {}", e);
@@ -843,7 +764,7 @@ fn main() {
                 }
             }
 
-            let handle = app.handle();
+            let handle = app.handle().clone();
             let state = handle.state::<AppState>();
 
             // Try to connect the HID device first

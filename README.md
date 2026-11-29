@@ -1,294 +1,138 @@
-# Lenovo 24-Zone RGB controller
-## Blazing-fast Tauri app using Rust + Next.js
+# Lenovo LOQ 24-Zone RGB Controller
 
-![Logo](https://skillicons.dev/icons?i=tauri,rust,next)
+A lightweight, high-performance Tauri desktop controller (Rust + Next.js) for managing 24 independent keyboard RGB zones on Lenovo LOQ laptops, supporting both **Linux** and **Windows**.
 
-
-
-A lightweight, high-performance controller for managing 24 independent RGB zones. Designed for speed, flexibility, and smooth lighting effects.
 ## Features
-- 24 RGB zones with independent control
-- Low-latency updates for smooth animations upto 60fps
-- Modular architecture for easy customization
-- Lightweight and efficient — minimal resource usage
-- Direct USB HID control
 
-# Currently Supported Effects
+- **24 independent RGB zones** with direct USB HID control (`VID 0x048d`, `PID 0xc693`)
+- **Low-latency animations** up to 60 FPS driven by a Rust backend
+- **Sidebar preset selector & per-preset persistence** — switch effects via the scrollable left-side preset button list, with each preset's parameters saved locally across switches and restarts, plus a **Reset to Default** button per preset
+- **System tray & XDG/Windows autostart** support
+- **23+ lighting effects**, including:
+  - Static Color, Still Gradient, Color Wheel, Chromatic Breath, Color Breath, Rainbow Breath, Rainbow Cycle, Rainbow Wave, Pulse Center, Horse Color, Horse Cycle, Ferrari RPM, Color Sweep, Aurora, Heat Wave, Color Scan, Sparkle, Ocean Wave, Horizon, Nebula, Silk
+  - **Screen Ambiance** (DXGI on Windows; XDG Desktop Portal + GStreamer `gst-launch-1.0` on Linux/Wayland)
+  - **Audio Reactive** (CPAL on Windows; PipeWire `pw-record` on Linux)
+  - **Key Press Reactive** (global hook on Windows; sandboxed `loq-keyd` zone relay on Linux)
+  - **CPU / Memory / GPU Status** (via `sysinfo` and `nvml-wrapper`)
 
-- Static color
-- CPU-Mem-GPU usage status
-- Screen Ambiance light effect.
-- Color Breath
-- Pulse Center
-- Horse Color
-- Horse Cycle
-- Ferrari RPM
-- Rainbow Breath
-- Rainbow Cycle
-- Rainbow Wave
-- ColorWheelEffect
-- Color sweep
-- Aurora
-- Heat Wave
-- Color Scan
-- Sparkle
-- Ocean Wave
-- Horizon
-- Nebula
-- Chromatic Breath
-- Silk
-- Still Gradient
+### Preset & Parameter Controls
 
+- **Sidebar Preset Selector**: Select effects directly from the scrollable left-side preset button panel (replacing the dropdown), with the active preset clearly highlighted and its parameter controls displayed on the right.
+- **Per-Preset Parameter Persistence**: Custom parameter values (speeds, colors, sliders, etc.) are saved locally per preset across preset switches and app restarts, and automatically restored when you switch back or reopen the app.
+- **Reset to Default**: Each preset's parameter panel includes a **Reset to Default** button that restores all parameters of the active preset to their default values and applies them immediately.
 
-> A few effects may have some hiccups in their settings.
-> Dynamic Effects like "Screen Ambiance" depends on eternal services like DXGI
-> "CPU-Mem-GPU usage status" depends on Sysinfo and NVML (rust crates).
-> More complex effects can be implemented, but they must strictly follow the provided template.
+---
 
-Quick start — development (Windows)
-----------------------------------
-Prereqs (minimal):
-- Node.js 18+ and npm (or pnpm/yarn)
-- Rust + cargo (installed via `rustup`, MSVC toolchain)
+## Linux: One-Step Install & Launch
+
+### Prerequisites
+
+- **Build tools**: `node` (18+), `npm`, `cargo` (Rust toolchain), and standard Tauri/GTK system libraries (`webkit2gtk`, `libudev`, `pkg-config`, etc.)
+- **Optional runtime tools**:
+  - `pw-record` (PipeWire) — for Audio Reactive effects
+  - `gst-launch-1.0` (GStreamer + `pipewiresrc`) — for Screen Ambiance on Wayland/Linux
+
+### Install
+
+From the repository root:
+
+```bash
+./install.sh
+```
+
+What `install.sh` does:
+1. Checks build and runtime prerequisites (`node`, `npm`, `cargo`, `pw-record`, `gst-launch-1.0`).
+2. Builds the Next.js frontend (`npm install && npm run build`).
+3. Builds the Tauri backend (`cargo build --release --features custom-protocol`) and `linux/loq-keyd` (`cargo build --release`).
+4. Installs the app binary to `~/.local/bin/loq-rgb-controller`, icon to `~/.local/share/icons/hicolor/128x128/apps/loq-rgb-controller.png`, and generates `~/.local/share/applications/loq-rgb-controller.desktop`.
+5. Prompts (with `sudo`) to optionally install:
+   - `/etc/udev/rules.d/70-loq-rgb.rules` — grants rootless USB HID access to the active desktop session via `uaccess` (no `input` group membership needed)
+   - `/usr/local/bin/loq-keyd` & `/etc/systemd/system/loq-keyd.service` — sandboxed `DynamicUser=yes` daemon that relays only keyboard zone IDs over `/run/loq-rgb-keyd/zones.sock` for Key Press Reactive mode
+
+> You can also pass `--with-system` or `--no-system` to `install.sh` for non-interactive setups.
+
+### Launch
+
+- **Application Menu**: Search for **LOQ 24-Zone RGB Controller** and click to launch.
+- **Terminal**:
+  ```bash
+  ~/.local/bin/loq-rgb-controller
+  ```
+
+### Uninstall
+
+```bash
+./uninstall.sh
+```
+
+Pass `--with-system` to also remove `/usr/local/bin/loq-keyd`, `loq-keyd.service`, and `70-loq-rgb.rules`.
+
+---
+
+## Windows: Development & Packaging
+
+### Prerequisites
+
+- Node.js 18+ and `npm`
+- Rust + `cargo` (`rustup`, MSVC toolchain)
 - Visual Studio Build Tools ("Desktop development with C++" workload)
 
-Frontend-only (fast):
+### Run in Development
 
 ```bash
-# start Next.js dev server
 npm install
-npm run dev
-# open http://localhost:3000
-```
-
-Full desktop app (Tauri + frontend):
-
-```bash
-# from repo root
-npm install
-# run the integrated app (bundles frontend + Rust backend in dev)
 npm run tauri -- dev
-# or, if you have tauri installed globally:
-# npx tauri dev
 ```
 
-Build & produce installers (Windows)
-------------------------------------
-1. Produce frontend production build:
+### Build Installer
 
 ```bash
 npm run build
-```
-
-2. Build Tauri bundle (creates installer in `src-tauri/target/release/bundle/`):
-
-```bash
 npm run tauri -- build
-# artifacts -> src-tauri/target/release/bundle/
 ```
 
-Notes for Windows packaging
-- Ensure the MSVC toolchain is installed (Rust + MSVC). Visual Studio Build Tools with C++ is required.
-- Installer artifacts (NSIS/MSI) appear under `src-tauri/target/release/bundle/` after a successful build.
-- Try to use .msi installer but if windows gives any error run the nsis installer.
+Installers (`.msi` / NSIS `.exe`) are generated under `src-tauri/target/release/bundle/`.
 
-Architecture — where things live
---------------------------------
-- Frontend (UI): `src/app/` — React + Next.js (components in `src/app/components/`).
-- Tauri + Rust backend: `src-tauri/src/` — hardware driver, effect runner, presets.
-  - LED driver & hardware: `src-tauri/src/led_driver.rs`
-  - Effects & presets: `src-tauri/src/presets/`
-  - App entry: `src-tauri/src/main.rs`
-- Build outputs: `src-tauri/target/release/bundle/` (installers/bundles).
+> **Windows Troubleshooting**:
+> - If hardware isn't detected, try running as Administrator or check Device Manager for USB/HID permissions.
+> - If effects don't apply, check **Windows Dynamic Lighting** and click **Take Control Now** in app settings. Lenovo Vantage / Legion software may occasionally reclaim control.
 
-Key features
-- Real-time LED effects driven in Rust for low-latency control
-- Modern React UI in Next.js for configuration & previews
-- Cross-platform packaging via Tauri (Windows-first assets present)
+---
 
-Common developer tasks
-----------------------
+## Project Structure
+
+```text
+LOQ-24-zone-RGB-controller/
+├── install.sh                  # Linux one-step build & user/system installer
+├── uninstall.sh                # Linux uninstaller
+├── src/                        # Next.js + React frontend (UI, components, previews)
+├── src-tauri/                  # Tauri + Rust backend
+│   ├── src/
+│   │   ├── main.rs             # Tauri app entry, commands, tray, startup
+│   │   ├── led_driver.rs       # USB HID protocol driver for 24-zone keyboard
+│   │   ├── effect_runner.rs    # Real-time 60fps effect loop
+│   │   ├── settings.rs         # Cross-platform settings (XDG on Linux, APPDATA on Windows)
+│   │   ├── installer.rs        # Autostart integration (XDG .desktop on Linux, Task Scheduler on Windows)
+│   │   └── presets/            # Lighting effect implementations
+│   └── icons/                  # Application icons
+└── linux/                      # Linux system integration assets
+    ├── loq-keyd/               # Sandboxed keyboard zone-event relay daemon (Rust)
+    ├── systemd/
+    │   └── loq-keyd.service    # Systemd unit (DynamicUser=yes, SupplementaryGroups=input)
+    └── udev/
+        └── 70-loq-rgb.rules    # udev uaccess rules for 048d:c693 and 048d:89db
+```
+
+---
+
+## Developer Quick Reference
+
+- Frontend dev server only: `npm run dev`
 - Lint frontend: `npm run lint`
-- Run only Rust code (inside `src-tauri`):
-  - `cd src-tauri && cargo run` (runs the Rust binary)
-  - `cd src-tauri && cargo build --release`
-- Format & check Rust: `cd src-tauri && cargo fmt && cargo clippy`
+- Build frontend static export (`out/`): `npm run build`
+- Check Rust backend: `cd src-tauri && cargo fmt && cargo clippy`
+- Build `loq-keyd`: `cd linux/loq-keyd && cargo build --release`
 
-Custom effects
---------------
-If you want to make any custom effect then strictly follow the template given in the `src-tauri/src/effects.rs`.
-One can write any static or dynamic effect he/she wants, it is recommended to  also checkout the `src-tauri/src/led_driver.rs` as this file contains the actual driver code which communicates with the hardware.
+## License
 
-Effects can be made using rust and any external crate that you may need, Steps to follow-
-- Create a rust file under `src-tauri/src/presets` name the file according to you effects.
-- Implement all the traits/functions/methods that you need from the `effects.rs` file (You can also just give the entire `effects.rs` file to a LLM and and make a effect that way).
-- Once the effects logic is completed then we have to register that effects for frontend and for the backend which actually runs the effects.
-    1. In `src-tauri/src/presets/mod.rs` add your effect, example 
-        ``` Rust
-        pub mod ambient;
-        ```
-    2.  Then in the same file add all the `PresetMetadata` in the function `get_available_presets()`, example
-        ```Rust
-        PresetMetadata {
-            name: "ambient".to_string(),
-            display_name: "Screen Ambiance light effect.".to_string(),
-            description: "Mimics ambient light based on screen content.".to_string(),
-            parameters: vec![
-                ParameterConfig
-                {name: "speed".to_string(),
-                    label: "Speed".to_string(),
-                    param_type: ParameterType::Float,
-                    min: 0.1,
-                    max: 5.0,
-                    default: 1.0,
-                    step: 0.1,},
-                ParameterConfig {
-                    name: "smoothing".to_string(),
-                    label: "Smoothing".to_string(),
-                    param_type: ParameterType::Float,
-                    min: 0.0,
-                    max: 10.0,
-                    default: 5.0,
-                    step: 0.1,
-                },
-                ParameterConfig {
-                    name: "sample_top".to_string(),
-                    label: "Screen sample top".to_string(),
-                    param_type: ParameterType::Float,
-                    min: 0.0,
-                    max: 1.0,
-                    default: 0.85,
-                    step: 0.01,
-                },
-                ParameterConfig {
-                    name: "sample_left".to_string(),
-                    label: "Screen sample left".to_string(),
-                    param_type: ParameterType::Float,
-                    min: 0.0,
-                    max: 1.0,
-                    default: 0.0,
-                    step: 0.01,
-                },
-                ParameterConfig {
-                    name: "sample_width".to_string(),
-                    label: "Screen sample width".to_string(),
-                    param_type: ParameterType::Float,
-                    min: 0.01,
-                    max: 1.0,
-                    default: 1.0,
-                    step: 0.01,
-                },
-            ],
-        },
-        ```
-    3. Then register the effect in `src-tauri/src/main.rs`  under `use crate::presets`, example
-        ```Rust
-        ambient::AmbientEffect,
-        ```
-    4. Under function `set_preset` in `main.rs` register your effect.
-        ```Rust
-        "ambient" => {
-            #[cfg(not(target_os = "windows"))]
-            return Err("Ambient effect is only supported on Windows".to_string());
-            #[cfg(target_os = "windows")]
-            {
-                let smoothing: f32 = preset_config
-                    .parameters
-                    .get("smoothing")
-                    .and_then(|v| match v {
-                        ParameterValue::Float(f) => Some(*f),
-                        _ => None,
-                    })
-                    .unwrap_or(1.0);
-
-                // create sampler and apply parameters (preset overrides global settings)
-                let mut sampler = crate::presets::ambient::DxgiScreenSampler::new()
-                    .map_err(|e| e.to_string())?;
-
-                // apply preset parameters if provided
-                let preset_top = preset_config
-                    .parameters
-                    .get("sample_top")
-                    .and_then(|v| match v { ParameterValue::Float(f) => Some(*f), _ => None });
-                let preset_left = preset_config
-                    .parameters
-                    .get("sample_left")
-                    .and_then(|v| match v { ParameterValue::Float(f) => Some(*f), _ => None });
-                let preset_width = preset_config
-                    .parameters
-                    .get("sample_width")
-                    .and_then(|v| match v { ParameterValue::Float(f) => Some(*f), _ => None });
-
-                if let (Some(t), Some(l), Some(w)) = (preset_top, preset_left, preset_width) {
-                    sampler.set_sample_top_fraction(t);
-                    sampler.set_sample_horizontal_region(l, w);
-                } else if let Ok(s) = crate::settings::load_settings() {
-                    // fallback to global settings
-                    sampler.set_sample_top_fraction(s.ambient_sample_top_fraction);
-                    sampler.set_sample_horizontal_region(
-                        s.ambient_sample_left_fraction,
-                        s.ambient_sample_width_fraction,
-                    );
-                }
-
-                Box::new(AmbientEffect::new(sampler, smoothing))
-            }
-        },
-        ```
-    5. Only if you are using External crates then add those in `src-tauri/cargo.toml`
-
-
-Troubleshooting & tips
-----------------------
-> If the hardware isn't detected: run the app as Administrator (Windows), check Device Manager, and confirm USB/HID permissions.
-> If the effect is not running on hardware check the `Windows Dynamic Lighting` and make sure it is turned on and in the driver application under settings click on `Take_Control_Now`
-> The lenovo legion software might try to take the control back sometimes.
-
-- Check for the `PID` and `VID` of your device and update that in `src-tauri/src/led_driver.rs`
-- Tauri dev logs: visible in the terminal where you ran `npm run tauri -- dev`.
-- Frontend-only issues: check the Next.js terminal output and `console` in the browser.
-- Common Rust build errors: install the MSVC toolchain and run `rustup default stable-x86_64-pc-windows-msvc`.
-- If packaging fails with NSIS errors, confirm `makensis` is in PATH (Tauri typically installs it or documents how to get it).
-
-Where to look when changing behavior
------------------------------------
-- UI: `src/app/components/` (controls, sidebar, brightness, setter)
-- Effects engine & presets: `src-tauri/src/effect_runner.rs`, `src-tauri/src/presets/*.rs`
-- Hardware layer: `src-tauri/src/led_driver.rs`, `src-tauri/src/lighting.rs`
-- App integration: `src-tauri/src/main.rs` and `src-tauri/tauri.conf.json`
-
-Testing with hardware
----------------------
-- Prefer using a development board or loopback to avoid damaging LEDs.
-- Add verbose logs in Rust (`log`/`tracing`) and view them during `cargo run` or `npm run tauri -- dev`.
-
-Contributing
-------------
-- Open issues for bugs or feature requests.
-- For code changes: create a branch, keep commits focused, and open a PR with a short description and testing steps.
-- Run linters/formatters before PR: `npm run lint` and `cd src-tauri && cargo fmt`.
-
-Useful commands (quick reference)
----------------------------------
-- Dev front end: `npm run dev`
-- Dev full app: `npm run tauri -- dev`
-- Build frontend: `npm run build`
-- Build release bundle: `npm run tauri -- build`
-- Lint: `npm run lint`
-- Rust build: `cd src-tauri && cargo build --release`
-
-License
--------
-This project includes a `LICENSE` file in the repository root — follow the terms in that file.
-
-Contact / next steps
----------------------
-- To get started: run `npm install` then `npm run tauri -- dev` and connect your controller hardware. ✅
-- If you'd like, I can add a short **Contributing** checklist, CI steps, or a Windows quick-install script next. 💡
-
-Pending Features
-----------------
-- Support for different `PID` and `VID` under hardware.
-- Implementation of custom Effects Engine using JSON.
-- There are still some bugs left to iron out.
-- Spuuort for Linux.
+See [LICENSE](LICENSE) for details.

@@ -1,6 +1,6 @@
-use crate::led_driver::{LedController, Color, NUM_ZONES};
 use crate::effects::Effect;
 use crate::input_handler::KEY_EVENTS;
+use crate::led_driver::{Color, LedController, NUM_ZONES};
 
 struct Ripple {
     center: f32,
@@ -29,65 +29,93 @@ impl RainbowRippleEffect {
 impl Effect for RainbowRippleEffect {
     fn start(&mut self) {
         self.ripples.clear();
+        if let Ok(mut events) = KEY_EVENTS.lock() {
+            events.clear();
+        }
     }
 
     fn update(&mut self, controller: &mut LedController, time: f32, _delta: f32) {
         // 1. Consume new key events
         if let Ok(mut events) = KEY_EVENTS.lock() {
-            for zone in events.drain(..) {
+            for (idx, zone) in events.drain(..).enumerate() {
                 self.ripples.push(Ripple {
                     center: zone as f32,
                     start_time: time,
-                    hue_offset: (time * 60.0) % 360.0,
+                    hue_offset: ((time * 95.0) + (idx as f32 * 35.0)) % 360.0,
                 });
             }
         }
+        if self.ripples.len() > 16 {
+            let excess = self.ripples.len() - 16;
+            self.ripples.drain(0..excess);
+        }
 
-        // 2. Clean up old ripples
-        self.ripples.retain(|r| time - r.start_time < self.lifetime);
+        // 2. Clean up expired ripples
+        let effective_lifetime = self.lifetime.max(0.25);
+        self.ripples
+            .retain(|r| time - r.start_time < effective_lifetime);
 
-        // 3. Render
+        // 3. Render smooth dual-ring water-drop ripple
         controller.fill(Color::black());
 
+        // Scale UI parameters (speed 10..100, width 1..10) to 24-zone keyboard scale
+        let effective_speed = self.speed * 0.45;
+        let sigma = (self.width * 0.45).max(0.55);
+        let sigma_sq = sigma * sigma;
+        let echo_sigma_sq = (sigma * 0.85) * (sigma * 0.85);
+
         for i in 0..NUM_ZONES {
-            let mut final_color = Color::black();
-            let mut total_intensity = 0.0f32;
+            let mut r_acc = 0.0f32;
+            let mut g_acc = 0.0f32;
+            let mut b_acc = 0.0f32;
 
             for ripple in &self.ripples {
-                let age = time - ripple.start_time;
+                let age = (time - ripple.start_time).max(0.0);
                 let dist = (i as f32 - ripple.center).abs();
-                let wave_pos = age * self.speed;
-                
-                // Water Drop Physics: Oscillating sine wave with Gaussian envelope
-                // The frequency creates the "rings"
-                let frequency = 1.2; 
-                let diff = dist - wave_pos;
-                
-                // Core wave function: cos gives a peak at diff=0 (the main wavefront)
-                let wave = (diff * frequency).cos();
-                
-                // Envelope limits the wave to a specific width around the wavefront
-                let envelope = (-(diff * diff) / (self.width * self.width)).exp();
-                
-                // Global decay over the lifetime of the ripple
-                let decay = (1.0 - age / self.lifetime).powi(2);
-                
-                let intensity = (wave * 0.5 + 0.5) * envelope * decay;
-                
-                if intensity > 0.01 {
-                    let hue = (ripple.hue_offset + dist * 10.0 + age * 20.0) % 360.0;
-                    let ripple_color = Color::from_hsv(hue, 0.9, 1.0).scale(intensity);
-                    
-                    // Additive blending
-                    final_color.r = final_color.r.saturating_add(ripple_color.r);
-                    final_color.g = final_color.g.saturating_add(ripple_color.g);
-                    final_color.b = final_color.b.saturating_add(ripple_color.b);
-                    total_intensity += intensity;
+                let wave_pos = age * effective_speed;
+
+                // Primary crisp wavefront
+                let d1 = dist - wave_pos;
+                let ring1 = (-(d1 * d1) / sigma_sq).exp();
+
+                // Trailing secondary ring (water-drop echo)
+                let echo_pos = wave_pos - 2.6;
+                let ring2 = if echo_pos > 0.0 {
+                    let d2 = dist - echo_pos;
+                    0.45 * (-(d2 * d2) / echo_sigma_sq).exp()
+                } else {
+                    0.0
+                };
+
+                // Brief impact glow under the pressed key
+                let impact = if age < 0.22 {
+                    let t = 1.0 - age / 0.22;
+                    0.85 * t * t * (-(dist * dist) / 1.4).exp()
+                } else {
+                    0.0
+                };
+
+                let decay = (1.0 - (age / effective_lifetime).clamp(0.0, 1.0)).powf(1.4);
+                let intensity = (ring1 + ring2 + impact).min(1.0) * decay;
+
+                if intensity > 0.015 {
+                    let hue = (ripple.hue_offset + dist * 16.0 - age * 90.0).rem_euclid(360.0);
+                    let c = Color::from_hsv(hue, 0.95, 1.0);
+                    r_acc += c.r as f32 * intensity;
+                    g_acc += c.g as f32 * intensity;
+                    b_acc += c.b as f32 * intensity;
                 }
             }
 
-            if total_intensity > 0.0 {
-                controller.set_zone(i, final_color);
+            if r_acc > 0.5 || g_acc > 0.5 || b_acc > 0.5 {
+                controller.set_zone(
+                    i,
+                    Color::new(
+                        r_acc.min(255.0) as u8,
+                        g_acc.min(255.0) as u8,
+                        b_acc.min(255.0) as u8,
+                    ),
+                );
             }
         }
 

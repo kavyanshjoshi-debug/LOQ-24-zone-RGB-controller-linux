@@ -1,6 +1,6 @@
 "use client";
 import { useState } from 'react';
-import { invoke } from '@tauri-apps/api/tauri';
+import { invoke } from '@tauri-apps/api/core';
 import { Cpu, Terminal } from 'lucide-react';
 
 export default function Settings() {

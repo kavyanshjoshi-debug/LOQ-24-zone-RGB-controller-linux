@@ -50,13 +50,32 @@ fn default_ambient_sample_left() -> f32 { 0.0 }
 fn default_ambient_sample_width() -> f32 { 1.0 }
 
 /// Get the path to the settings file
+#[cfg(target_os = "windows")]
 fn get_settings_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let appdata = std::env::var("APPDATA")?;
     let app_dir = PathBuf::from(appdata).join("LightingControl");
-    
+
     // Create directory if it doesn't exist
     fs::create_dir_all(&app_dir)?;
-    
+
+    Ok(app_dir.join("settings.json"))
+}
+
+/// Get the path to the settings file
+#[cfg(not(target_os = "windows"))]
+fn get_settings_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let config_dir = match std::env::var("XDG_CONFIG_HOME") {
+        Ok(val) if !val.is_empty() => PathBuf::from(val),
+        _ => {
+            let home = std::env::var("HOME")?;
+            PathBuf::from(home).join(".config")
+        }
+    };
+    let app_dir = config_dir.join("loq-rgb-controller");
+
+    // Create directory if it doesn't exist
+    fs::create_dir_all(&app_dir)?;
+
     Ok(app_dir.join("settings.json"))
 }
 

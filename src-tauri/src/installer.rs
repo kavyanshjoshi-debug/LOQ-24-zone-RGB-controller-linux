@@ -1,14 +1,14 @@
-use std::process::Command;
-use std::env;
+#[cfg(target_os = "windows")]
+mod imp {
+    use std::env;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+    const TASK_NAME: &str = "SetWindowsLightingOnTop";
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-const TASK_NAME: &str = "SetWindowsLightingOnTop";
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-pub fn create_startup_task(delay_seconds: u32) -> Result<(), Box<dyn std::error::Error>> {
-    let script_content = r#"
+    pub fn create_startup_task(delay_seconds: u32) -> Result<(), Box<dyn std::error::Error>> {
+        let script_content = r#"
 # Set Windows Dynamic Lighting as top controller
 function Set-WindowsOnTop {
     param($path)
@@ -41,112 +41,202 @@ if (Test-Path $devicesPath) {
 }
 "#;
 
-    // Get AppData path
-    let appdata = env::var("APPDATA")?;
-    let script_path = format!("{}\\SetWindowsLightingOnTop.ps1", appdata);
-    
-    // Save the script file
-    std::fs::write(&script_path, script_content)?;
-    
-    // Create scheduled task with configurable delay
-    let task_script = format!(r#"
+        let appdata = env::var("APPDATA")?;
+        let script_path = format!("{}\\SetWindowsLightingOnTop.ps1", appdata);
+        std::fs::write(&script_path, script_content)?;
+
+        let task_script = format!(
+            r#"
         $taskName = "{}"
         $scriptPath = "{}"
         $delaySeconds = {}
-        
-        # Delete existing task if it exists
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-        
-        # Create new task
         $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-ExecutionPolicy Bypass -NoProfile -WindowStyle Hidden -File `"$scriptPath`""
-        
         $trigger = New-ScheduledTaskTrigger -AtLogOn
-        
-        # Add user-configured delay
         $trigger.Delay = "PT$($delaySeconds)S"
-        
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden
-        
-        # Register the task
         Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-        
         Write-Output "Success"
-    "#, TASK_NAME, script_path.replace("\\", "\\\\"), delay_seconds);
-    
-    let output = Command::new("powershell")
-        .args([
-            "-ExecutionPolicy", "Bypass",
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle", "Hidden",
-            "-Command", &task_script
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()?;
-    
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        return Err(error.into());
+    "#,
+            TASK_NAME,
+            script_path.replace("\\", "\\\\"),
+            delay_seconds
+        );
+
+        let output = Command::new("powershell")
+            .args([
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &task_script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?;
+
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(error.into());
+        }
+
+        Ok(())
     }
-    
-    Ok(())
-}
 
-
-pub fn remove_startup_task() -> Result<(), Box<dyn std::error::Error>> {
-    let script = format!(r#"
+    pub fn remove_startup_task() -> Result<(), Box<dyn std::error::Error>> {
+        let script = format!(
+            r#"
         Unregister-ScheduledTask -TaskName "{}" -Confirm:$false -ErrorAction SilentlyContinue
-        
         $scriptPath = "$env:APPDATA\SetWindowsLightingOnTop.ps1"
         if (Test-Path $scriptPath) {{
             Remove-Item $scriptPath -Force
         }}
-        
         Write-Output "Success"
-    "#, TASK_NAME);
-    
-    let output = Command::new("powershell")
-        .args([
-            "-ExecutionPolicy", "Bypass",
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle", "Hidden",
-            "-Command", &script
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()?;
-    
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        return Err(error.into());
-    }
-    
-    Ok(())
-}
+    "#,
+            TASK_NAME
+        );
 
-pub fn is_startup_task_installed() -> bool {
-    let script = format!(r#"
+        let output = Command::new("powershell")
+            .args([
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()?;
+
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(error.into());
+        }
+
+        Ok(())
+    }
+
+    pub fn is_startup_task_installed() -> bool {
+        let script = format!(
+            r#"
         $task = Get-ScheduledTask -TaskName "{}" -ErrorAction SilentlyContinue
         if ($task) {{
             Write-Output "exists"
         }}
-    "#, TASK_NAME);
-    
-    let output = Command::new("powershell")
-        .args([
-            "-ExecutionPolicy", "Bypass",
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle", "Hidden",
-            "-Command", &script
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    
-    if let Ok(output) = output {
-        let result = String::from_utf8_lossy(&output.stdout);
-        return result.trim() == "exists";
+    "#,
+            TASK_NAME
+        );
+
+        let output = Command::new("powershell")
+            .args([
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        if let Ok(output) = output {
+            let result = String::from_utf8_lossy(&output.stdout);
+            return result.trim() == "exists";
+        }
+
+        false
     }
-    
-    false
 }
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use std::env;
+    use std::fs;
+    use std::path::PathBuf;
+
+    const DESKTOP_FILENAME: &str = "loq-rgb-controller.desktop";
+
+    fn get_autostart_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let config_dir = match env::var("XDG_CONFIG_HOME") {
+            Ok(val) if !val.is_empty() => PathBuf::from(val),
+            _ => {
+                let home = env::var("HOME")?;
+                PathBuf::from(home).join(".config")
+            }
+        };
+        Ok(config_dir.join("autostart"))
+    }
+
+    fn get_desktop_file_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
+        Ok(get_autostart_dir()?.join(DESKTOP_FILENAME))
+    }
+
+    pub fn create_startup_task(_delay_seconds: u32) -> Result<(), Box<dyn std::error::Error>> {
+        let autostart_dir = get_autostart_dir()?;
+        fs::create_dir_all(&autostart_dir)?;
+
+        let exe_path = env::current_exe()?;
+        let exe_str = exe_path
+            .to_str()
+            .ok_or("Executable path is not valid UTF-8")?;
+        let exec_cmd = if exe_str.contains(' ') {
+            format!("\"{}\"", exe_str)
+        } else {
+            exe_str.to_string()
+        };
+
+        let desktop_entry = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Version=1.0\n\
+             Name=LOQ 24-zone RGB Controller\n\
+             Comment=Lenovo LOQ 24-zone RGB Keyboard Controller\n\
+             Exec={}\n\
+             Terminal=false\n\
+             X-GNOME-Autostart-enabled=true\n",
+            exec_cmd
+        );
+
+        let desktop_path = autostart_dir.join(DESKTOP_FILENAME);
+        fs::write(desktop_path, desktop_entry)?;
+        Ok(())
+    }
+
+    pub fn remove_startup_task() -> Result<(), Box<dyn std::error::Error>> {
+        let desktop_path = get_desktop_file_path()?;
+        if desktop_path.exists() {
+            fs::remove_file(desktop_path)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_startup_task_installed() -> bool {
+        match get_desktop_file_path() {
+            Ok(path) => path.exists(),
+            Err(_) => false,
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+mod imp {
+    pub fn create_startup_task(_delay_seconds: u32) -> Result<(), Box<dyn std::error::Error>> {
+        Ok(())
+    }
+
+    pub fn remove_startup_task() -> Result<(), Box<dyn std::error::Error>> {
+        Ok(())
+    }
+
+    pub fn is_startup_task_installed() -> bool {
+        false
+    }
+}
+
+pub use imp::{create_startup_task, is_startup_task_installed, remove_startup_task};

@@ -1,0 +1,10 @@
+# udev rule for Lenovo LOQ 24-Zone RGB Keyboard HID controller
+# Grants access only to the active desktop session via uaccess (no 'input' group needed).
+
+# Normal Mode (c693)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="048d", ATTRS{idProduct}=="c693", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="048d", ATTRS{idProduct}=="c693", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on"
+
+# Upgrade/Bootloader Mode (89db)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="048d", ATTRS{idProduct}=="89db", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="048d", ATTRS{idProduct}=="89db", TAG+="uaccess"

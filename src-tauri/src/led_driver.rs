@@ -11,7 +11,6 @@ use std::sync::{Arc, Mutex};
 const VID: u16 = 0x048d;
 const PID: u16 = 0xc693;
 pub const NUM_ZONES: usize = 24;
-const PACKET_SIZE: usize = 65; // HID report size (64 + 1 for report ID)
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Color { 
@@ -124,8 +123,10 @@ impl LedController {
                 && device_info.product_id() == PID 
                 && device_info.interface_number() == 1 
             {
-                self.device = api.open_path(device_info.path()).ok();
-                if self.device.is_some() {
+                if let Ok(dev) = api.open_path(device_info.path()) {
+                    // Disable autonomous firmware mode (Report ID 0x06, 2 bytes) so host updates apply
+                    let _ = dev.send_feature_report(&[0x06, 0x00]);
+                    self.device = Some(dev);
                     return Ok(());
                 }
             }
@@ -213,20 +214,19 @@ impl LedController {
         // Compute perceptually-scaled color for the device/UI (do NOT replace logical buffer)
         let scaled = color.perceptual_scale(self.brightness);
         
-        let mut buf = vec![
-            0x05,     // Command: Vendor lighting
+        let buf = [
+            0x05,     // Command: Vendor lighting (Report ID 0x05, 10 bytes)
             0x01,     // Subcommand: Zone range RGB
             start,    // Start zone index
             0x00,     // Reserved (must be zero)
             end,      // End zone index
             0x00,     // Reserved (must be zero)
-            scaled.r,  // Red (0-255)
-            scaled.g,  // Green (0-255)
-            scaled.b,  // Blue (0-255)
+            scaled.r, // Red (0-255)
+            scaled.g, // Green (0-255)
+            scaled.b, // Blue (0-255)
             0x01,     // Apply/Commit (1 = apply immediately)
         ];
-        
-        buf.resize(PACKET_SIZE, 0);
+
         device.send_feature_report(&buf).map_err(|e| e.to_string())?;
         
         // Update internal frame buffer (logical color) to keep state synchronized
@@ -287,7 +287,7 @@ impl LedController {
             buf.push(0x01);     // Color commit bit
         }
         
-        buf.resize(PACKET_SIZE, 0);
+        // Report ID 0x04 is exactly 51 bytes (1 ID + 2 header + 16 zone IDs + 32 RGBI)
         device.send_feature_report(&buf).map_err(|e| e.to_string())?;
         Ok(())
     }
