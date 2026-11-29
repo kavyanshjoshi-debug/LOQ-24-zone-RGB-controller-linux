@@ -33,6 +33,26 @@
       "icons/icon.icns",
       "icons/icon.ico",
       "icons/icon.png"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/loq-keyd": "../linux/loq-keyd/target/release/loq-keyd",
+          "/lib/udev/rules.d/70-loq-rgb.rules": "../linux/udev/70-loq-rgb.rules",
+          "/lib/systemd/system/loq-keyd.service": "../linux/packaging/loq-keyd.service"
+        },
+        "postInstallScript": "../linux/packaging/postinst.sh",
+        "preRemoveScript": "../linux/packaging/prerm.sh"
+      },
+      "rpm": {
+        "files": {
+          "/usr/bin/loq-keyd": "../linux/loq-keyd/target/release/loq-keyd",
+          "/usr/lib/udev/rules.d/70-loq-rgb.rules": "../linux/udev/70-loq-rgb.rules",
+          "/usr/lib/systemd/system/loq-keyd.service": "../linux/packaging/loq-keyd.service"
+        },
+        "postInstallScript": "../linux/packaging/postinst.sh",
+        "preRemoveScript": "../linux/packaging/prerm.sh"
+      }
+    }
   }
 }

@@ -1,0 +1,23 @@
+[Unit]
+Description=LOQ RGB Zone-Only Keyboard Event Relay
+After=systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/loq-keyd
+Restart=on-failure
+RestartSec=2
+DynamicUser=yes
+SupplementaryGroups=input
+RuntimeDirectory=loq-rgb-keyd
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+DeviceAllow=char-input r
+
+[Install]
+WantedBy=multi-user.target

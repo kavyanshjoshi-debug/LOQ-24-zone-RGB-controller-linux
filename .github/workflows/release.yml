@@ -1,0 +1,89 @@
+name: Release Linux Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libhidapi-dev \
+            libudev-dev \
+            libasound2-dev \
+            libx11-dev \
+            libxi-dev \
+            libxtst-dev \
+            patchelf \
+            rpm
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build loq-keyd
+        run: cargo build --release --manifest-path linux/loq-keyd/Cargo.toml
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build Tauri bundles (.deb, .rpm, .AppImage)
+        run: npm run tauri -- build --bundles deb,rpm,appimage
+
+      - name: Create portable tar.gz
+        run: |
+          mkdir -p dist
+          stage="/tmp/loq-rgb-controller-linux-x86_64"
+          rm -rf "$stage"
+          mkdir -p "$stage/bin" "$stage/share" "$stage/udev" "$stage/systemd"
+          cp src-tauri/target/release/led-controller-driver "$stage/bin/loq-rgb-controller"
+          cp linux/loq-keyd/target/release/loq-keyd "$stage/bin/loq-keyd"
+          cp src-tauri/icons/128x128.png "$stage/share/loq-rgb-controller.png"
+          cp linux/udev/70-loq-rgb.rules "$stage/udev/70-loq-rgb.rules"
+          cp linux/systemd/loq-keyd.service "$stage/systemd/loq-keyd.service"
+          cp linux/packaging/install-prebuilt.sh "$stage/install-prebuilt.sh"
+          cp README.md LICENSE "$stage/"
+          chmod +x "$stage/bin/loq-rgb-controller" "$stage/bin/loq-keyd" "$stage/install-prebuilt.sh"
+          tar -czf "dist/loq-24-zone-rgb-controller-linux-x86_64.tar.gz" -C /tmp "loq-rgb-controller-linux-x86_64"
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            dist/loq-24-zone-rgb-controller-linux-x86_64.tar.gz
