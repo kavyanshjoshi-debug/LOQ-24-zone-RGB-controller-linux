@@ -197,7 +197,7 @@ mod imp {
              Version=1.0\n\
              Name=LOQ 24-zone RGB Controller\n\
              Comment=Lenovo LOQ 24-zone RGB Keyboard Controller\n\
-             Exec={}\n\
+             Exec={} --hidden\n\
              Terminal=false\n\
              X-GNOME-Autostart-enabled=true\n",
             exec_cmd

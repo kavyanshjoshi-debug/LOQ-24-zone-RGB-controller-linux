@@ -42,6 +42,8 @@ use crate::presets::{
     thermalStatus::ThermalStatusEffect,
     ambient::AmbientEffect,
     horizon::EventHorizon,
+    audio_sparkle::AudioSparkleEffect,
+    audio_sparkle_rainbow::AudioSparkleRainbowEffect,
     rainbow_ripple::RainbowRippleEffect,
     ParameterValue,
     PresetConfig,
@@ -453,6 +455,63 @@ fn set_preset(
                 .unwrap_or(0.1);
             Box::new(SparkleEffect::new(density))
         }
+        "audio_sparkle" => {
+            let sensitivity: f32 = preset_config
+                .parameters
+                .get("sensitivity")
+                .and_then(|v| match v {
+                    ParameterValue::Float(f) => Some(*f),
+                    _ => None,
+                })
+                .unwrap_or(1.0);
+
+            let base_density: f32 = preset_config
+                .parameters
+                .get("base_density")
+                .and_then(|v| match v {
+                    ParameterValue::Float(f) => Some(*f),
+                    _ => None,
+                })
+                .unwrap_or(0.05);
+
+            let sampler = crate::audio_sampler::AudioSampler::new()
+                .map_err(|e| e.to_string())?;
+
+            Box::new(AudioSparkleEffect::new(sampler, sensitivity, base_density))
+        }
+        "audio_sparkle_rainbow" => {
+            let sensitivity: f32 = preset_config
+                .parameters
+                .get("sensitivity")
+                .and_then(|v| match v {
+                    ParameterValue::Float(f) => Some(*f),
+                    _ => None,
+                })
+                .unwrap_or(1.0);
+
+            let base_density: f32 = preset_config
+                .parameters
+                .get("base_density")
+                .and_then(|v| match v {
+                    ParameterValue::Float(f) => Some(*f),
+                    _ => None,
+                })
+                .unwrap_or(0.0);
+
+            let rainbow_speed: f32 = preset_config
+                .parameters
+                .get("rainbow_speed")
+                .and_then(|v| match v {
+                    ParameterValue::Float(f) => Some(*f),
+                    _ => None,
+                })
+                .unwrap_or(1.0);
+
+            let sampler = crate::audio_sampler::AudioSampler::new()
+                .map_err(|e| e.to_string())?;
+
+            Box::new(AudioSparkleRainbowEffect::new(sampler, sensitivity, base_density, rainbow_speed))
+        }
         "rainbow_ripple" => {
             let speed: f32 = preset_config
                 .parameters
@@ -739,6 +798,12 @@ fn main() {
                 tray_builder = tray_builder.icon(icon);
             }
             let _tray = tray_builder.build(app)?;
+
+            if std::env::args().any(|a| a == "--hidden") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
 
             let settings = settings::load_settings().unwrap_or_default();
 
